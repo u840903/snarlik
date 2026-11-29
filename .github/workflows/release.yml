@@ -1,0 +1,37 @@
+name: Release
+
+# Push a tag like v0.1.0 to build binaries and publish a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build test
+      - name: Build
+        run: |
+          mkdir dist
+          for target in x86_64-linux-musl aarch64-linux-musl x86_64-macos aarch64-macos x86_64-windows aarch64-windows; do
+            zig build -Doptimize=ReleaseFast -Dstrip=true -Dtarget=$target --prefix out/$target
+            name=snarlik-${GITHUB_REF_NAME}-$target
+            mkdir $name
+            cp out/$target/bin/snarlik* README.md LICENSE $name/
+            rm -f $name/*.pdb
+            case $target in
+              *windows) zip -qr dist/$name.zip $name ;;
+              *) tar czf dist/$name.tar.gz $name ;;
+            esac
+          done
+          (cd dist && sha256sum * > SHA256SUMS)
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

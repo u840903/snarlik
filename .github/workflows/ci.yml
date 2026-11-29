@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        # macOS is where it is developed, so the tests already run there.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build test --summary all
+      - run: zig build -Doptimize=ReleaseSafe
+
+  # The promise: the same pairs and scores as Postgres. The bundled tables
+  # come from this image (Debian, libc provider, en_US.utf8).
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18.3
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      PSQL: psql postgresql://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+      - run: zig build -Doptimize=ReleaseSafe
+      - run: $PSQL -c "CREATE EXTENSION pg_trgm"
+      - name: Character tables match this Postgres
+        run: |
+          $PSQL -tA -F $'\t' -f tools/pgchars.sql > pgchars.tsv
+          python3 tools/gen_tables.py pgchars.tsv "PostgreSQL 18.3 (Debian), libc provider, en_US.utf8" | diff - src/tables.zig
+      - name: COPY escapes and edge cases
+        run: tools/check-pg.sh tests/copy-escapes.tsv 0.3
+      - name: Synthetic titles
+        run: |
+          python3 bench/gen_names.py 20000 7 > names.tsv
+          for t in 0.9 0.6 0.3; do tools/check-pg.sh names.tsv $t; done
