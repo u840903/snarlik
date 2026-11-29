@@ -1,0 +1,43 @@
+name: Set up Zig
+description: >
+  Installs the Zig in build.zig.zon's minimum_zig_version from ziglang.org,
+  checked against the SHA-256 it publishes, and caches it. A composite
+  action, so it runs on no Node version (mlugg/setup-zig is still on Node 20).
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: echo "zig=$(sed -n 's/.*minimum_zig_version = "\(.*\)".*/\1/p' build.zig.zon)" >> "$GITHUB_OUTPUT"
+    - id: cache
+      uses: actions/cache@v5
+      with:
+        path: ${{ runner.temp }}/zig
+        key: zig-${{ steps.version.outputs.zig }}-${{ runner.os }}-${{ runner.arch }}
+    - if: steps.cache.outputs.cache-hit != 'true'
+      shell: python
+      env:
+        ZIG_VERSION: ${{ steps.version.outputs.zig }}
+      run: |
+        import hashlib, io, json, os, platform, tarfile, urllib.request, zipfile
+        version = os.environ["ZIG_VERSION"]
+        arch = {"x86_64": "x86_64", "amd64": "x86_64", "arm64": "aarch64", "aarch64": "aarch64"}[platform.machine().lower()]
+        system = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}[platform.system()]
+        with urllib.request.urlopen("https://ziglang.org/download/index.json") as r:
+            info = json.load(r)[version][f"{arch}-{system}"]
+        with urllib.request.urlopen(info["tarball"]) as r:
+            data = r.read()
+        if hashlib.sha256(data).hexdigest() != info["shasum"]:
+            raise SystemExit(f"checksum mismatch for {info['tarball']}")
+        dest = os.path.join(os.environ["RUNNER_TEMP"], "zig")
+        if info["tarball"].endswith(".zip"):
+            zipfile.ZipFile(io.BytesIO(data)).extractall(dest)
+        else:
+            tarfile.open(fileobj=io.BytesIO(data), mode="r:xz").extractall(dest)
+    - shell: python
+      run: |
+        import os
+        dest = os.path.join(os.environ["RUNNER_TEMP"], "zig")
+        (root,) = os.listdir(dest)
+        with open(os.environ["GITHUB_PATH"], "a") as f:
+            f.write(os.path.join(dest, root) + "\n")
