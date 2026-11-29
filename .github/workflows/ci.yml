@@ -17,6 +17,15 @@ jobs:
       - uses: ./.github/actions/setup-zig
       - run: zig build test --summary all
       - run: zig build -Doptimize=ReleaseSafe
+      - name: Python wheel
+        shell: bash
+        run: |
+          bin=zig-out/bin/snarlik; [ -f $bin.exe ] && bin=$bin.exe
+          python tools/build_wheel.py $bin any wheels
+          python -m venv venv
+          py=venv/bin/python; [ -f venv/Scripts/python.exe ] && py=venv/Scripts/python.exe
+          $py -m pip install -q wheels/*.whl
+          $py python/test_snarlik.py
 
   # The promise: the same pairs and scores as Postgres. The bundled tables
   # come from this image (Debian, libc provider, en_US.utf8).

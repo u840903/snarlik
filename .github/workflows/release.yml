@@ -1,15 +1,14 @@
 name: Release
 
-# Push a tag like v0.1.0 to build binaries and publish a GitHub release.
+# Push a tag like v0.1.0 to build binaries and Python wheels, publish a
+# GitHub release with both, and upload the wheels to PyPI through trusted
+# publishing (environment `pypi`).
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: write
-
 jobs:
-  release:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -17,19 +16,67 @@ jobs:
       - run: zig build test
       - name: Build
         run: |
-          mkdir dist
-          for target in x86_64-linux-musl aarch64-linux-musl x86_64-macos aarch64-macos x86_64-windows aarch64-windows; do
-            zig build -Doptimize=ReleaseFast -Dstrip=true -Dtarget=$target --prefix out/$target
-            name=snarlik-${GITHUB_REF_NAME}-$target
+          mkdir dist wheels
+          # Zig target, archive name, wheel platform tag. macOS binaries run
+          # on 11.0 and up (Zig's default minimum is the newest macOS).
+          while read -r target arch tag; do
+            zig build -Doptimize=ReleaseFast -Dstrip=true -Dtarget=$target --prefix out/$arch
+            name=snarlik-${GITHUB_REF_NAME}-$arch
             mkdir $name
-            cp out/$target/bin/snarlik* README.md LICENSE $name/
+            cp out/$arch/bin/snarlik* README.md LICENSE $name/
             rm -f $name/*.pdb
-            case $target in
+            python3 tools/build_wheel.py $name/snarlik* $tag wheels/
+            case $arch in
               *windows) zip -qr dist/$name.zip $name ;;
               *) tar czf dist/$name.tar.gz $name ;;
             esac
-          done
+          done <<'EOF'
+          x86_64-linux-musl x86_64-linux-musl manylinux_2_17_x86_64.manylinux2014_x86_64.musllinux_1_1_x86_64
+          aarch64-linux-musl aarch64-linux-musl manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64
+          x86_64-macos.11.0 x86_64-macos macosx_11_0_x86_64
+          aarch64-macos.11.0 aarch64-macos macosx_11_0_arm64
+          x86_64-windows x86_64-windows win_amd64
+          aarch64-windows aarch64-windows win_arm64
+          EOF
+          cp wheels/* dist/
           (cd dist && sha256sum * > SHA256SUMS)
-      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes
+      - name: Wheel works
+        run: |
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install -q wheels/*manylinux*x86_64*.whl
+          /tmp/venv/bin/python python/test_snarlik.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels
+          path: wheels
+
+  github:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: dist
+          path: dist
+      - run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}
+
+  pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: wheels
+          path: dist
+      - uses: pypa/gh-action-pypi-publish@release/v1

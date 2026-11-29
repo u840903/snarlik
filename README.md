@@ -28,7 +28,13 @@ pairs worth a closer look, and you decide what to do with them.
 
 ## Install
 
-Download a binary for Linux, macOS or Windows from the
+From PyPI, for the CLI and the [Python module](#from-python):
+
+```sh
+pip install snarlik      # or: uv add snarlik
+```
+
+Or download a binary for Linux, macOS or Windows from the
 [releases](https://github.com/u840903/snarlik/releases), or build from
 source with [Zig](https://ziglang.org/download/) 0.17.1:
 
@@ -62,6 +68,22 @@ Straight from a database:
 psql -c "\copy (SELECT id, name FROM podcasts) TO 'names.tsv'"
 snarlik -t 0.85 names.tsv > pairs.tsv
 ```
+
+### From Python
+
+The wheel bundles the binary, and the `snarlik` module runs it:
+
+```python
+import snarlik
+
+names = ["The Daily", "the daily!", "Daily Show", None]
+snarlik.self_join(names, threshold=0.85)   # [(0, 1, 1.0)]
+```
+
+`self_join(texts, threshold=0.3, threads=None)` returns `(i, j, similarity)`
+for every pair, with `i < j` indexes into `texts`; `None` is skipped like a
+NULL. `snarlik.find_snarlik_bin()` gives the binary's path, to run it
+yourself.
 
 ### As a Zig library
 
@@ -208,8 +230,10 @@ src/
   join.zig      the self-join: filters, index, threads
   main.zig      the CLI and COPY text parsing
   tables.zig    generated from Postgres by tools/
+python/         the Python module the wheels carry, and its test
 tools/
   pgchars.sql, gen_tables.py   regenerate src/tables.zig
+  build_wheel.py               package a binary as a Python wheel
   pg-pairs.sh, check-pg.sh     Postgres's pairs, and the diff against them
 bench/          benchmark script and synthetic data generator
 tests/          COPY escapes and edge cases for check-pg.sh
