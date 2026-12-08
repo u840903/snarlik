@@ -1,4 +1,6 @@
-# snarlik
+**snarlik** [ˈsnɑːˌɭiːk] *adjective* (Swedish): closely resembling; so alike you could mix them up.
+
+<hr />
 
 [![CI](https://github.com/u840903/snarlik/actions/workflows/ci.yml/badge.svg)](https://github.com/u840903/snarlik/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -10,8 +12,6 @@ PostgreSQL's `pg_trgm` gives, without the database. Written in Zig.
 $ printf '1\tThe Daily\n2\tthe daily!\n3\tDaily Show\n' | snarlik -t 0.85
 1	2	1
 ```
-
-*Snarlik* is Swedish for "so alike you could mix them up".
 
 - **Same answers as Postgres.** A pair comes out exactly when
   `a % b` would match it under `pg_trgm.similarity_threshold`, with the score
