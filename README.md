@@ -2,33 +2,33 @@
 
 <hr />
 
-[![CI](https://github.com/u840903/snarlik/actions/workflows/ci.yml/badge.svg)](https://github.com/u840903/snarlik/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+Near-duplicate string finder with PostgreSQL's pg_trgm scores, no database needed
 
-Find every pair of near-identical strings in a list, with the same scores
-PostgreSQL's `pg_trgm` gives, without the database. Written in Zig.
+[![CI](https://github.com/u840903/snarlik/actions/workflows/ci.yml/badge.svg)](https://github.com/u840903/snarlik/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/snarlik.svg)](https://pypi.org/project/snarlik/)
 
 ```sh
 $ printf '1\tThe Daily\n2\tthe daily!\n3\tDaily Show\n' | snarlik -t 0.85
 1	2	1
 ```
 
-- **Same answers as Postgres.** A pair comes out exactly when
-  `a % b` would match it under `pg_trgm.similarity_threshold`, with the score
-  `similarity(a, b)` returns, down to the last digit
-  ([how](#matching-postgres)).
-- **Fast.** On 145,785 podcast names it finds the 3,227 pairs at 0.85 in
-  0.11 seconds,
-  where Postgres's self-join takes 14 seconds on eight cores and 106 on one ([benchmark](#benchmark)).
-- **One binary.** No database, no index to build, no runtime. Rows in,
-  pairs out.
-
 It's the candidate step of deduplication and record linkage: it finds the
 pairs worth a closer look, and you decide what to do with them.
 
+- **Same answers as Postgres.** A pair comes out exactly when
+  `a % b` would match it under `pg_trgm.similarity_threshold`, with the score
+  `similarity(a, b)` returns, down to the last digit
+  ([how](https://github.com/u840903/snarlik#matching-postgres)).
+- **Fast.** On 145,785 podcast names it finds the 3,227 pairs at 0.85 in
+  0.11 seconds, where Postgres's self-join takes 14 seconds on eight cores
+  and 106 on one ([benchmark](https://github.com/u840903/snarlik#benchmark)).
+- **One binary.** No database, no index to build, no runtime. Rows in,
+  pairs out, on Linux, macOS and Windows
+  ([release build](https://github.com/u840903/snarlik/blob/main/.github/workflows/release.yml)).
+
 ## Install
 
-From PyPI, for the CLI and the [Python module](#from-python):
+From PyPI, for the CLI and the [Python module](https://github.com/u840903/snarlik#from-python):
 
 ```sh
 pip install snarlik      # or: uv add snarlik
@@ -44,7 +44,7 @@ cd snarlik
 zig build -Doptimize=ReleaseFast   # → zig-out/bin/snarlik
 ```
 
-## Use
+## Usage
 
 ```
 snarlik [-t THRESHOLD] [-j THREADS] [-v] [FILE]
@@ -148,33 +148,10 @@ Not covered yet: `word_similarity` and `strict_word_similarity` (`<%`,
 `<<%`), and big-endian machines (Postgres's hashed trigrams depend on byte
 order).
 
-## How it's fast
-
-Postgres's trigram index answers "which rows share any trigram with this
-one?" For common trigrams such as `pod` or `the` that is a large share of the
-table, and every hit gets its similarity computed.
-
-snarlik avoids nearly all of that work:
-
-- **Prefix filter** (AllPairs; Bayardo, Ma and Srikant, 2007). Trigrams are
-  ranked rarest first and records sorted smallest first. A record of *n*
-  trigrams can only reach threshold *t* with a record that shares one of its
-  first *n − ⌈t·n⌉ + 1* trigrams, so only those are indexed and looked up,
-  and records too small to reach *t* are skipped.
-- **Position filter** (PPJoin; Xiao et al., 2008). Where two records' first
-  shared trigram sits caps how many they can share in all. Most candidates
-  fail that test and are never compared; the rest are compared from that
-  trigram on, and the comparison stops as soon as the pair can no longer
-  reach *t*.
-- **Threads.** Each record looks up the finished index on its own, so the
-  records are split across all CPUs (`-j` to choose how many).
-
-The filters use the same float4 arithmetic as the final score, so they never
-drop a pair Postgres would return.
-
 ## Benchmark
 
-Apple M4 Pro (14 cores), PostgreSQL 18.3 in Docker on the same machine.
+Recorded on 2026-11-29 on an Apple M4 Pro (14 cores), with PostgreSQL 18.3
+in Docker on the same machine.
 The Postgres column is one run of `tools/pg-pairs.sh`: loading the rows into
 a temp table, building the GIN index and the `%` self-join, on one core.
 snarlik's columns are the best of three runs, reading the file included.
@@ -223,27 +200,38 @@ and Japanese words.
 
 ## Development
 
-```
-src/
-  root.zig      the library's public API
-  trigram.zig   pg_trgm's trigrams and similarity
-  join.zig      the self-join: filters, index, threads
-  main.zig      the CLI and COPY text parsing
-  tables.zig    generated from Postgres by tools/
-python/         the Python module the wheels carry, and its test
-tools/
-  pgchars.sql, gen_tables.py   regenerate src/tables.zig
-  build_wheel.py               package a binary as a Python wheel
-  pg-pairs.sh, check-pg.sh     Postgres's pairs, and the diff against them
-bench/          benchmark script and synthetic data generator
-tests/          COPY escapes and edge cases for check-pg.sh
-```
+[CI](https://github.com/u840903/snarlik/blob/main/.github/workflows/ci.yml) runs these checks; locally:
 
 ```sh
-zig build test                                    # unit tests
-PSQL="psql mydb" tools/check-pg.sh tests/copy-escapes.tsv
+zig build test                        # unit tests
+zig build -Doptimize=ReleaseSafe      # build
+python tools/build_wheel.py zig-out/bin/snarlik any wheels \
+  && pip install wheels/*.whl && python python/test_snarlik.py   # the wheel (in a venv)
 ```
+
+With a Postgres that has `pg_trgm` (CI uses PostgreSQL 18.3):
+
+```sh
+export PSQL="psql mydb"
+$PSQL -tA -F $'\t' -f tools/pgchars.sql > pgchars.tsv
+python3 tools/gen_tables.py pgchars.tsv "PostgreSQL 18.3 (Debian), libc provider, en_US.utf8" | diff - src/tables.zig
+tools/check-pg.sh tests/copy-escapes.tsv 0.3          # COPY escapes and edge cases
+python3 bench/gen_names.py 20000 7 > names.tsv
+for t in 0.9 0.6 0.3; do tools/check-pg.sh names.tsv $t; done   # synthetic titles
+```
+
+Benchmarks: `bench/run.sh` (see [Benchmark](https://github.com/u840903/snarlik#benchmark)).
+
+To release, push a tag like `v0.3.0`. The release workflow builds the
+binaries and Python wheels, publishes a GitHub release and uploads the wheels
+to PyPI.
+
+## Credits
+
+The self-join uses two published filters: the prefix filter from AllPairs
+(Bayardo, Ma and Srikant, 2007) and the position filter from PPJoin (Xiao et
+al., 2008). [How they work](https://github.com/u840903/snarlik/blob/main/docs/how-its-fast.md).
 
 ## License
 
-MIT
+MIT. See [LICENSE](https://github.com/u840903/snarlik/blob/main/LICENSE).

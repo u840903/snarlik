@@ -30,7 +30,7 @@ def metadata(ver: str) -> str:
         "Metadata-Version: 2.4\n"
         "Name: snarlik\n"
         f"Version: {ver}\n"
-        "Summary: Every pair of near-identical strings, with the scores PostgreSQL's pg_trgm gives\n"
+        "Summary: Near-duplicate string finder with PostgreSQL's pg_trgm scores, no database needed\n"
         "Author: Jan K. Griffioen-Järfalk\n"
         "License-Expression: MIT\n"
         "License-File: LICENSE\n"
